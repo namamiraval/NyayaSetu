@@ -1,0 +1,127 @@
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+
+app = Flask(__name__)
+# Enable CORS so the HTML frontend can communicate with this API
+CORS(app)
+
+def calculate_priority_score(data):
+    """
+    AI Urgency Scoring Algorithm based on NyayaSetu parameters.
+    Returns a score between 1.0 and 10.0, a recommendation, and an accountability flag.
+    """
+    # Extract data from the incoming request, providing defaults if missing
+    case_type = data.get('case_type', 'property').lower()
+    duration_months = int(data.get('duration_months', 0))
+    age = int(data.get('age', 30))
+    is_vulnerable = data.get('is_vulnerable', False)
+    financial_harm = data.get('financial_harm', 'none').lower()
+    public_impact = data.get('public_impact', False)
+    
+    score = 5.0 # Base medium score
+    
+    # 1. Analyze Case Type
+    if case_type in ['bail', 'medical', 'medical emergency', 'constitutional']:
+        score += 3.0
+    elif case_type in ['divorce', 'consumer dispute', 'consumer', 'small conflict']:
+        score -= 1.0 # Lower priority for court, higher for mediation
+    else:
+        score -= 0.5
+    
+    # 2. Analyze Undertrial Duration
+    if duration_months > 12:
+        score += 1.5
+    elif duration_months > 6:
+        score += 0.5
+        
+    # 3. Analyze Age & Vulnerability
+    if is_vulnerable or age > 65 or age < 18:
+        score += 1.5
+        
+    # 4. Analyze Financial Harm (NEW)
+    if financial_harm == 'moderate':
+        score += 0.5
+    elif financial_harm == 'severe':
+        score += 1.5
+        
+    # 5. Analyze Public Impact (NEW)
+    if public_impact:
+        score += 1.0
+        
+    # Bound the score between 1.0 and 10.0
+    final_score = max(1.0, min(10.0, score))
+    
+    # Generate Recommendation
+    recommendation = "Standard Chronological Queue"
+    if final_score >= 8.5:
+        recommendation = "Expedited Hearing Highly Recommended"
+    elif final_score >= 6.5:
+        recommendation = "Elevated Priority Docket"
+    elif case_type in ['divorce', 'consumer dispute', 'consumer']:
+        recommendation = "Mediation Referral Identified"
+        
+    # Determine if Judicial Accountability Protocol is triggered
+    requires_accountability = final_score >= 7.5
+        
+    return round(final_score, 1), recommendation, requires_accountability
+
+@app.route('/api/calculate_score', methods=['POST'])
+def get_score():
+    """
+    API Endpoint to receive case data and return the NyayaSetu Priority Score.
+    """
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "No JSON payload provided"}), 400
+            
+        score, recommendation, requires_accountability = calculate_priority_score(data)
+        
+        return jsonify({
+            "status": "success",
+            "data": {
+                "priority_score": score,
+                "recommendation": recommendation,
+                "requires_accountability": requires_accountability,
+                "max_score": 10.0
+            }
+        }), 200
+        
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/api/log_adjournment', methods=['POST'])
+def log_adjournment():
+    """
+    NEW: Endpoint to handle the Judicial Accountability feature.
+    Saves the judge's mandatory remarks for delaying a high-priority case.
+    """
+    try:
+        data = request.get_json()
+        reason = data.get('reason')
+        case_id = data.get('case_id', 'Demo_Case_ID')
+        
+        if not reason:
+            return jsonify({"error": "Accountability Protocol: Reason is mandatory for adjourning high-priority cases."}), 400
+            
+        # In a real application, you would save this 'reason' to your database here.
+        # For now, we will log it to the server console to prove it works.
+        print(f"\n[ACCOUNTABILITY ALERT] High Priority Case '{case_id}' was adjourned!")
+        print(f"Judge's Logged Reason: {reason}\n")
+        
+        return jsonify({
+            "status": "success",
+            "message": "Adjournment tracked. Remarks logged to judicial transparency registry."
+        }), 200
+        
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/', methods=['GET'])
+def health_check():
+    return jsonify({"service": "NyayaSetu AI Backend", "status": "online"})
+
+if __name__ == '__main__':
+    # Run the Flask app
+    print("Starting NyayaSetu API Server with Judicial Accountability Protocols...")
+    app.run(debug=True, port=5000)
